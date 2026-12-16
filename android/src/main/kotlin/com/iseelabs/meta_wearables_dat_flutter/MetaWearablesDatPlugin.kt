@@ -182,6 +182,8 @@ class MetaWearablesDatPlugin :
 
     private fun initializeWearables() {
         if (initialized.value) return
+        // El kit pide Android 12; en anteriores no se toca.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val result = Wearables.initialize(context)
         val error = result.errorOrNull()
         if (error == null || error.name == "ALREADY_INITIALIZED") {
