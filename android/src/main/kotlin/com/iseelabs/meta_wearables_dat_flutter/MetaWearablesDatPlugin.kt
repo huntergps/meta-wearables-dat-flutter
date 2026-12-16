@@ -123,7 +123,7 @@ class MetaWearablesDatPlugin :
         )
         for ((name, handler) in handlers) {
             eventChannels += EventChannel(binding.binaryMessenger, "meta_wearables_dat_flutter/$name").also {
-                it.setStreamHandler(handler)
+                it.setStreamHandler(if (supported) handler else UnsupportedStreamHandler)
             }
         }
     }
@@ -133,6 +133,11 @@ class MetaWearablesDatPlugin :
         eventChannels.forEach { it.setStreamHandler(null) }
         eventChannels.clear()
         registration.dropPendingRequests()
+        // Antes de Android 12 no se inició nada: no hay qué detener.
+        if (!supported) {
+            scope.cancel()
+            return
+        }
         scope.launch {
             voice.stop()
             experimental.stopInputs()
@@ -144,6 +149,25 @@ class MetaWearablesDatPlugin :
             camera.dispose()
             scope.cancel()
         }
+    }
+
+    // --- Old Android ----------------------------------------------------------------
+
+    private val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    private fun unsupported() = WireError(
+        WireCategory.PLUGIN, "unsupportedAndroidVersion",
+        "Not supported on this Android version: Meta DAT needs Android 12 (API 31) or later.",
+    )
+
+    private val UnsupportedStreamHandler = object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            val error = unsupported()
+            events.error(error.category, error.message, error.details)
+            events.endOfStream()
+        }
+
+        override fun onCancel(arguments: Any?) = Unit
     }
 
     // --- ActivityAware --------------------------------------------------------------
@@ -183,7 +207,7 @@ class MetaWearablesDatPlugin :
     private fun initializeWearables() {
         if (initialized.value) return
         // El kit pide Android 12; en anteriores no se toca.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (!supported) return
         val result = Wearables.initialize(context)
         val error = result.errorOrNull()
         if (error == null || error.name == "ALREADY_INITIALIZED") {
@@ -239,6 +263,12 @@ class MetaWearablesDatPlugin :
     // --- Method calls -----------------------------------------------------------------
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        // El kit no se inicializa antes de Android 12: ningún método llega a él.
+        if (!supported && call.method != "getPlatformVersion") {
+            val error = unsupported()
+            result.error(error.category, error.message, error.details)
+            return
+        }
         scope.launch {
             try {
                 result.success(route(call))
